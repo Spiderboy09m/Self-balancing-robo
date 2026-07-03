@@ -1,0 +1,126 @@
+include <Wire.h>
+#include <MPU6050_tockn.h>
+
+MPU6050 mpu6050(Wire);
+
+// ===================== L298N Motor drayveri pinlari =====================
+#define ENA 3
+#define IN1 4
+#define IN2 5
+#define IN3 6
+#define IN4 7
+#define ENB 9
+
+// ===================== PID koeffitsientlari =====================
+float Kp = 45.0;
+float Ki = 1.2;
+float Kd = 3.5;
+
+// Robotning muvozanat (target) burchagi - har bir robot uchun individual,
+// qurilmangizni tik tutib, Serial Monitor orqali getAngleY() qiymatini
+// kuzatib aniqlang.
+float targetAngle = 29.50;
+// ==================================================================
+
+float error = 0;
+float prevError = 0;
+float sumError = 0;
+unsigned long prevTime = 0;
+
+void setup() {
+  Serial.begin(9600);
+  Wire.begin();
+
+  pinMode(ENA, OUTPUT);
+  pinMode(ENB, OUTPUT);
+  pinMode(IN1, OUTPUT);
+  pinMode(IN2, OUTPUT);
+  pinMode(IN3, OUTPUT);
+  pinMode(IN4, OUTPUT);
+
+  mpu6050.begin();
+
+  // Kalibrlash: Robotni yoqqanda o'sha ideal holatida 3 soniya
+  // QIMIRLATMAY tuting!
+  mpu6050.calcGyroOffsets(false);
+
+  prevTime = millis();
+}
+
+void loop() {
+  mpu6050.update();
+  float currentAngle = mpu6050.getAngleY();
+
+  unsigned long currentTime = millis();
+  float dt = (float)(currentTime - prevTime) / 1000.0;
+
+  // Har ~10 millisekundda aniq tsikl bilan ishlaydi
+  if (dt >= 0.01) {
+    error = targetAngle - currentAngle;
+
+    // Integral xatoni to'plash
+    sumError += error * dt;
+
+    // Robot aqlidan ozib ketmasligi uchun integral chegarasi
+    if (sumError > 120) sumError = 120;
+    if (sumError < -120) sumError = -120;
+
+    // Differentsial (Tormoz)
+    float dError = (error - prevError) / dt;
+
+    // PID formulasining yakuniy kuchi
+    float output = (Kp * error) + (Ki * sumError) + (Kd * dError);
+
+    // Vaqt va xato faqat shart bajarilgandagina yangilanadi
+    prevError = error;
+    prevTime = currentTime;
+
+    // Himoya rejimi: Agar robot 55 darajadan ko'p yiqilsa, motorlar o'chadi
+    if (abs(currentAngle - targetAngle) > 55) {
+      stopMotors();
+      sumError = 0;
+    } else {
+      moveMotors(output);
+    }
+  }
+}
+
+void moveMotors(float speed) {
+  int pwm = abs(speed);
+
+  // Motorlar kuchsiz joyida qotib qolmasligi uchun minimal PWM 95 ga tushirildi
+  if (pwm > 0 && pwm < 95) {
+    pwm = 95;
+  }
+  if (pwm > 255) pwm = 255;
+
+  if (speed > 0) {
+    // OLDINGA YURISH
+    analogWrite(ENA, pwm);
+    analogWrite(ENB, pwm);
+    digitalWrite(IN1, HIGH);
+    digitalWrite(IN2, LOW);
+    digitalWrite(IN3, HIGH);
+    digitalWrite(IN4, LOW);
+  } else if (speed < 0) {
+    // ORQAGA YURISH
+    analogWrite(ENA, pwm);
+    analogWrite(ENB, pwm);
+    digitalWrite(IN1, LOW);
+    digitalWrite(IN2, HIGH);
+    digitalWrite(IN3, LOW);
+    digitalWrite(IN4, HIGH);
+  } else {
+    stopMotors();
+  }
+}
+
+void stopMotors() {
+  analogWrite(ENA, 0);
+  analogWrite(ENB, 0);
+  digitalWrite(IN1, LOW);
+  digitalWrite(IN2, LOW);
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, LOW);
+}
+
